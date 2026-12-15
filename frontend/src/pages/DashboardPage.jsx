@@ -1,11 +1,57 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getApiErrorMessage } from '../api/authApi';
+import { getNotes } from '../api/notesApi';
 import { useAuth } from '../context/auth-context';
+
+function getContentPreview(content) {
+  if (typeof content !== 'string' || content.trim().length === 0) {
+    return 'No content preview available.';
+  }
+
+  const parsedContent = new DOMParser().parseFromString(content, 'text/html');
+  const preview = (parsedContent.body.textContent || '').replace(/\s+/g, ' ').trim();
+
+  if (!preview) {
+    return 'No content preview available.';
+  }
+
+  return preview.length > 180 ? `${preview.slice(0, 180)}…` : preview;
+}
 
 export function DashboardPage({ onNavigate }) {
   const { user, logout } = useAuth();
   const [logoutError, setLogoutError] = useState('');
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [notes, setNotes] = useState([]);
+  const [isLoadingNotes, setIsLoadingNotes] = useState(true);
+  const [notesError, setNotesError] = useState('');
+
+  useEffect(() => {
+    let isCurrent = true;
+
+    getNotes()
+      .then((data) => {
+        if (isCurrent) {
+          setNotes(Array.isArray(data?.notes) ? data.notes : []);
+        }
+      })
+      .catch((error) => {
+        if (isCurrent) {
+          setNotesError(
+            getApiErrorMessage(error, 'Unable to load your notes right now.')
+          );
+        }
+      })
+      .finally(() => {
+        if (isCurrent) {
+          setIsLoadingNotes(false);
+        }
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
 
   async function handleLogout() {
     if (isLoggingOut) {
@@ -90,6 +136,25 @@ export function DashboardPage({ onNavigate }) {
             personal Notes workspace is connected and ready for the next stage.
           </p>
         </section>
+
+        <h2 className="workspace-title">Your notes</h2>
+        {isLoadingNotes && <p role="status">Loading notes…</p>}
+        {notesError && (
+          <div className="alert alert-error" role="alert">
+            {notesError}
+          </div>
+        )}
+        {!isLoadingNotes && !notesError && notes.length === 0 && (
+          <p>You don’t have any notes yet.</p>
+        )}
+        {notes.map((note) => (
+          <article className="workspace-card" key={note.id}>
+            <h3 className="workspace-title">{note.title}</h3>
+            <p className="workspace-copy">
+              {getContentPreview(note.content)}
+            </p>
+          </article>
+        ))}
       </main>
     </div>
   );
