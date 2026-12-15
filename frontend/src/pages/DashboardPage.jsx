@@ -3,14 +3,14 @@ import { getApiErrorMessage } from '../api/authApi';
 import { getNotes } from '../api/notesApi';
 import { useAuth } from '../context/auth-context';
 
-function getContentPreview(content) {
-  if (typeof content !== 'string' || content.trim().length === 0) {
-    return 'No content preview available.';
-  }
-
+function getReadableText(content) {
+  if (typeof content !== 'string' || content.trim().length === 0) return '';
   const parsedContent = new DOMParser().parseFromString(content, 'text/html');
-  const preview = (parsedContent.body.textContent || '').replace(/\s+/g, ' ').trim();
+  return (parsedContent.body.textContent || '').replace(/\s+/g, ' ').trim();
+}
 
+function getContentPreview(content) {
+  const preview = getReadableText(content);
   if (!preview) {
     return 'No content preview available.';
   }
@@ -25,6 +25,7 @@ export function DashboardPage({ onNavigate }) {
   const [notes, setNotes] = useState([]);
   const [isLoadingNotes, setIsLoadingNotes] = useState(true);
   const [notesError, setNotesError] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     let isCurrent = true;
@@ -90,6 +91,16 @@ export function DashboardPage({ onNavigate }) {
     onNavigate(path);
   }
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredNotes =
+    isLoadingNotes || notesError
+      ? []
+      : notes.filter((note) => {
+          const title = typeof note.title === 'string' ? note.title : '';
+          const content = getReadableText(note.content);
+          return `${title} ${content}`.toLowerCase().includes(normalizedQuery);
+        });
+
   return (
     <div className="home-shell">
       <header className="topbar">
@@ -147,7 +158,28 @@ export function DashboardPage({ onNavigate }) {
         {!isLoadingNotes && !notesError && notes.length === 0 && (
           <p>You don’t have any notes yet.</p>
         )}
-        {notes.map((note) => (
+        {!isLoadingNotes && !notesError && notes.length > 0 && (
+          <div className="form-field">
+            <label className="field-label" htmlFor="notes-search">
+              Search notes
+            </label>
+            <input
+              id="notes-search"
+              className="field-input"
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search by title or content"
+            />
+          </div>
+        )}
+        {!isLoadingNotes &&
+          !notesError &&
+          notes.length > 0 &&
+          filteredNotes.length === 0 && (
+            <p role="status">No notes match your search.</p>
+          )}
+        {filteredNotes.map((note) => (
           <article className="workspace-card" key={note.id}>
             <h3 className="workspace-title">{note.title}</h3>
             <p className="workspace-copy">
