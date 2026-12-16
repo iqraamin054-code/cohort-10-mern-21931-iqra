@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getApiErrorMessage } from '../api/authApi';
-import { getNotes } from '../api/notesApi';
+import { createNote, getNotes } from '../api/notesApi';
 import { useAuth } from '../context/auth-context';
 
 function getReadableText(content) {
@@ -26,25 +26,32 @@ export function DashboardPage({ onNavigate }) {
   const [isLoadingNotes, setIsLoadingNotes] = useState(true);
   const [notesError, setNotesError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [isCreateFormOpen, setIsCreateFormOpen] = useState(false);
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteContent, setNoteContent] = useState('');
+  const [isCreating, setIsCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const notesRequestVersion = useRef(0);
 
   useEffect(() => {
     let isCurrent = true;
+    const requestVersion = ++notesRequestVersion.current;
 
     getNotes()
       .then((data) => {
-        if (isCurrent) {
+        if (isCurrent && requestVersion === notesRequestVersion.current) {
           setNotes(Array.isArray(data?.notes) ? data.notes : []);
         }
       })
       .catch((error) => {
-        if (isCurrent) {
+        if (isCurrent && requestVersion === notesRequestVersion.current) {
           setNotesError(
             getApiErrorMessage(error, 'Unable to load your notes right now.')
           );
         }
       })
       .finally(() => {
-        if (isCurrent) {
+        if (isCurrent && requestVersion === notesRequestVersion.current) {
           setIsLoadingNotes(false);
         }
       });
@@ -53,6 +60,50 @@ export function DashboardPage({ onNavigate }) {
       isCurrent = false;
     };
   }, []);
+
+  async function handleCreateNote(event) {
+    event.preventDefault();
+    if (isCreating) return;
+
+    const title = noteTitle.trim();
+    if (!title) {
+      setCreateError('Please enter a title.');
+      return;
+    }
+    if (title.length > 200) {
+      setCreateError('Title must be 200 characters or fewer.');
+      return;
+    }
+
+    setIsCreating(true);
+    setCreateError('');
+    const noteData = { title };
+    if (noteContent) noteData.content = noteContent;
+
+    try {
+      const data = await createNote(noteData);
+      notesRequestVersion.current += 1;
+      setNotes((currentNotes) => [data.note, ...currentNotes]);
+      setNotesError('');
+      setIsLoadingNotes(false);
+      setNoteTitle('');
+      setNoteContent('');
+      setIsCreateFormOpen(false);
+    } catch (error) {
+      setCreateError(
+        getApiErrorMessage(error, 'Unable to create your note right now.')
+      );
+    } finally {
+      setIsCreating(false);
+    }
+  }
+
+  function handleCancelCreateNote() {
+    setIsCreateFormOpen(false);
+    setNoteTitle('');
+    setNoteContent('');
+    setCreateError('');
+  }
 
   async function handleLogout() {
     if (isLoggingOut) {
@@ -148,34 +199,99 @@ export function DashboardPage({ onNavigate }) {
           </p>
         </section>
 
-        <h2 className="workspace-title">Your notes</h2>
+        <div className="workspace-actions">
+          <h2 className="workspace-title">Your notes</h2>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setIsCreateFormOpen(true);
+              setCreateError('');
+            }}
+            disabled={isCreating}
+          >
+            Create note
+          </button>
+        </div>
+        {isCreateFormOpen && (
+          <form className="workspace-card" onSubmit={handleCreateNote}>
+            {createError && (
+              <div className="alert alert-error" role="alert">
+                {createError}
+              </div>
+            )}
+            <div className="form-field">
+              <label className="field-label" htmlFor="note-title">
+                Title
+              </label>
+              <input
+                id="note-title"
+                className="field-input"
+                value={noteTitle}
+                onChange={(event) => setNoteTitle(event.target.value)}
+                maxLength={200}
+                required
+                disabled={isCreating}
+              />
+            </div>
+            <div className="form-field">
+              <label className="field-label" htmlFor="note-content">
+                Content (optional)
+              </label>
+              <textarea
+                id="note-content"
+                className="field-input"
+                value={noteContent}
+                onChange={(event) => setNoteContent(event.target.value)}
+                rows={5}
+                disabled={isCreating}
+              />
+            </div>
+            <div className="workspace-actions">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={isCreating}
+              >
+                {isCreating ? 'Saving…' : 'Save'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleCancelCreateNote}
+                disabled={isCreating}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
         {isLoadingNotes && <p role="status">Loading notes…</p>}
         {notesError && (
           <div className="alert alert-error" role="alert">
             {notesError}
           </div>
         )}
-        {!isLoadingNotes && !notesError && notes.length === 0 && (
-          <p>You don’t have any notes yet.</p>
-        )}
-        {!isLoadingNotes && !notesError && notes.length > 0 && (
-          <div className="form-field">
-            <label className="field-label" htmlFor="notes-search">
-              Search notes
-            </label>
-            <input
-              id="notes-search"
-              className="field-input"
-              type="search"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search by title or content"
-            />
-          </div>
-        )}
+        <div className="form-field">
+          <label className="field-label" htmlFor="notes-search">
+            Search notes
+          </label>
+          <input
+            id="notes-search"
+            className="field-input"
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search by title or content"
+          />
+        </div>
         {!isLoadingNotes &&
           !notesError &&
-          notes.length > 0 &&
+          notes.length === 0 &&
+          !normalizedQuery && <p>You don’t have any notes yet.</p>}
+        {!isLoadingNotes &&
+          !notesError &&
+          normalizedQuery &&
           filteredNotes.length === 0 && (
             <p role="status">No notes match your search.</p>
           )}
