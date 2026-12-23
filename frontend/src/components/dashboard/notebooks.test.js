@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  NOTEBOOK_THEME_PALETTES,
+  STARTER_NOTEBOOK_DEFINITIONS,
+  buildChecklistHtml,
+  getContentPreview,
+  getDashboardGreeting,
+  getFirstName,
+  hasVisitedDashboard,
+  loadWorkspaceState,
+  markDashboardVisited,
+  mergeNotebooks,
+  resolveNoteNotebookId,
+  saveWorkspaceState,
+} from './notebookHelpers.js';
+
+const MOCK_COVER_THEMES = {
+  sage: { cover: 'cover-notes.png', ...NOTEBOOK_THEME_PALETTES.sage },
+  butter: { cover: 'cover-planner.png', ...NOTEBOOK_THEME_PALETTES.butter },
+  peach: { cover: 'cover-personal.png', ...NOTEBOOK_THEME_PALETTES.peach },
+  lavender: { cover: 'cover-magical.png', ...NOTEBOOK_THEME_PALETTES.lavender },
+};
+
+test('starter notebooks include Notes, Planner, Personal, and Magical', () => {
+  assert.deepEqual(
+    STARTER_NOTEBOOK_DEFINITIONS.map((n) => n.name),
+    ['Notes', 'Planner', 'Personal', 'Magical']
+  );
+  assert.ok(NOTEBOOK_THEME_PALETTES.sage.accent);
+  assert.ok(NOTEBOOK_THEME_PALETTES.butter.accent);
+  assert.ok(NOTEBOOK_THEME_PALETTES.peach.accent);
+  assert.ok(NOTEBOOK_THEME_PALETTES.lavender.accent);
+});
+
+test('getFirstName extracts first name and avoids falling back to email', () => {
+  assert.equal(getFirstName('Iqra Amin'), 'Iqra');
+  assert.equal(getFirstName('  Ada  Lovelace '), 'Ada');
+  assert.equal(getFirstName(''), 'Friend');
+  assert.equal(getFirstName(undefined), 'Friend');
+});
+
+test('workspace storage persists custom notebooks and note mappings safely', () => {
+  const memory = new Map();
+  const mockStorage = {
+    getItem: (key) => (memory.has(key) ? memory.get(key) : null),
+    setItem: (key, value) => memory.set(key, value),
+  };
+
+  const initial = loadWorkspaceState('user-42', mockStorage);
+  assert.deepEqual(initial, { customNotebooks: [], noteNotebookMap: {} });
+
+  saveWorkspaceState(
+    'user-42',
+    {
+      customNotebooks: [
+        { id: 'reading-log', name: 'Reading Log', theme: 'butter' },
+      ],
+      noteNotebookMap: { 101: 'planner', 102: 'reading-log' },
+    },
+    mockStorage
+  );
+
+  const loaded = loadWorkspaceState('user-42', mockStorage);
+  const all = mergeNotebooks(
+    STARTER_NOTEBOOK_DEFINITIONS,
+    loaded.customNotebooks,
+    MOCK_COVER_THEMES
+  );
+  const validIds = new Set(all.map((nb) => nb.id));
+
+  assert.equal(all.length, 5);
+  assert.equal(all[4].name, 'Reading Log');
+  assert.equal(resolveNoteNotebookId(101, loaded.noteNotebookMap, validIds), 'planner');
+  assert.equal(
+    resolveNoteNotebookId(102, loaded.noteNotebookMap, validIds),
+    'reading-log'
+  );
+  assert.equal(resolveNoteNotebookId(999, loaded.noteNotebookMap, validIds), 'notes');
+});
+
+test('workspace storage validates legacy custom notebooks and note mappings', () => {
+  const stored = new Map([
+    [
+      'folio.dashboard.notebooks.v1.user-9',
+      JSON.stringify({
+        customNotebooks: [
+          { id: 'reading-log', name: ' Reading Log ' },
+          { id: '', name: 'Invalid ID' },
+          { id: 'blank-name', name: '  ' },
+          null,
+        ],
+        noteNotebookMap: {
+          55: 'reading-log',
+          invalid: 'planner',
+          56: 7,
+        },
+      }),
+    ],
+    ['folio.dashboard.notebooks.v1.user-10', '[]'],
+  ]);
+  const mockStorage = {
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+  };
+
+  assert.deepEqual(loadWorkspaceState('user-9', mockStorage), {
+    customNotebooks: [
+      {
+        id: 'reading-log',
+        name: 'Reading Log',
+        theme: 'sage',
+        description: 'Custom notebook shelf for your notes and lists.',
+      },
+    ],
+    noteNotebookMap: { 55: 'reading-log' },
+  });
+  assert.deepEqual(loadWorkspaceState('user-10', mockStorage), {
+    customNotebooks: [],
+    noteNotebookMap: {},
+  });
+});
+
+test('buildChecklistHtml escapes HTML safely and getContentPreview strips tags', () => {
+  const html = buildChecklistHtml([
+    { text: 'Buy watercolor paper <A4>', done: false },
+    { text: 'Review PR & tests', done: true },
+    { text: '   ', done: false },
+  ]);
+
+  assert.equal(
+    html,
+    '<ul><li>☐ Buy watercolor paper &lt;A4&gt;</li><li>☑ Review PR &amp; tests</li></ul>'
+  );
+
+  const preview = getContentPreview('<p>Hello <strong>Folio</strong> world</p>');
+  assert.equal(preview, 'Hello Folio world');
+});
+
+test('dashboard greeting switches from Hello on first visit to Welcome back after visit is recorded', () => {
+  const memory = new Map();
+  const mockStorage = {
+    getItem: (key) => (memory.has(key) ? memory.get(key) : null),
+    setItem: (key, value) => memory.set(key, value),
+  };
+
+  assert.equal(hasVisitedDashboard('user-7', mockStorage), false);
+  assert.equal(getDashboardGreeting('Iqra Amin', false), 'Hello, Iqra!');
+
+  markDashboardVisited('user-7', mockStorage);
+  assert.equal(hasVisitedDashboard('user-7', mockStorage), true);
+  assert.equal(getDashboardGreeting('Iqra Amin', true), 'Welcome back, Iqra!');
+});

@@ -1,117 +1,514 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getApiErrorMessage } from '../api/authApi';
-import { createNote, getNotes } from '../api/notesApi';
+import {
+  createNote,
+  deleteNote,
+  getNotes,
+  updateNote,
+} from '../api/notesApi';
 import { useAuth } from '../context/auth-context';
-
-function getReadableText(content) {
-  if (typeof content !== 'string' || content.trim().length === 0) return '';
-  const parsedContent = new DOMParser().parseFromString(content, 'text/html');
-  return (parsedContent.body.textContent || '').replace(/\s+/g, ' ').trim();
-}
-
-function getContentPreview(content) {
-  const preview = getReadableText(content);
-  if (!preview) {
-    return 'No content preview available.';
-  }
-
-  return preview.length > 180 ? `${preview.slice(0, 180)}…` : preview;
-}
+import {
+  COVER_THEMES,
+  buildChecklistHtml,
+  getAllNotebooks,
+  getDashboardGreeting,
+  getFirstName,
+  getReadableText,
+  hasVisitedDashboard,
+  loadWorkspaceState,
+  markDashboardVisited,
+  resolveNoteNotebookId,
+  saveWorkspaceState,
+} from '../components/dashboard/notebooks';
+import { NotebookDetailView } from '../components/dashboard/NotebookDetailView';
+import { DashboardSidebar } from '../components/dashboard/DashboardSidebar';
+import { DashboardHeader } from '../components/dashboard/DashboardHeader';
+import { DashboardSearch } from '../components/dashboard/DashboardSearch';
+import { DashboardModals } from '../components/dashboard/DashboardModals';
+import { NotebookGrid } from '../components/dashboard/NotebookGrid';
+import { QuickActions } from '../components/dashboard/QuickActions';
+import './DashboardPage.css';
 
 export function DashboardPage({ onNavigate }) {
   const { user, logout } = useAuth();
+  const userId = user?.id;
+  const firstName = getFirstName(user?.fullName);
+  const avatarInitial = firstName.charAt(0).toUpperCase();
+
+  const [visitRecord] = useState(() => ({
+    ownerId: userId,
+    isReturning: hasVisitedDashboard(userId),
+  }));
+  const isReturningVisitor =
+    visitRecord.ownerId === userId
+      ? visitRecord.isReturning
+      : hasVisitedDashboard(userId);
+  const greetingText = getDashboardGreeting(user?.fullName, isReturningVisitor);
+
+  const [notesRecord, setNotesRecord] = useState(() => ({
+    ownerId: userId,
+    notes: [],
+  }));
+  const notes = useMemo(
+    () => (notesRecord.ownerId === userId ? notesRecord.notes : []),
+    [notesRecord, userId]
+  );
+  const setNotes = useCallback((updater) => {
+    setNotesRecord((previous) => {
+      const current = previous.ownerId === userId ? previous.notes : [];
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      return { ownerId: userId, notes: next };
+    });
+  }, [userId]);
+  const [notesRequestState, setNotesRequestState] = useState(() => ({
+    ownerId: userId,
+    isLoading: Boolean(userId),
+    error: '',
+  }));
+  const requestStateIsCurrent = notesRequestState.ownerId === userId;
+  const isLoadingNotes = requestStateIsCurrent
+    ? notesRequestState.isLoading
+    : Boolean(userId);
+  const notesError = requestStateIsCurrent ? notesRequestState.error : '';
+  const setNotesError = useCallback((error) => {
+    setNotesRequestState((current) => ({
+      ownerId: userId,
+      isLoading: current.ownerId === userId ? current.isLoading : Boolean(userId),
+      error,
+    }));
+  }, [userId]);
+  const setIsLoadingNotes = useCallback((isLoading) => {
+    setNotesRequestState((current) => ({
+      ownerId: userId,
+      isLoading,
+      error: current.ownerId === userId ? current.error : '',
+    }));
+  }, [userId]);
   const [logoutError, setLogoutError] = useState('');
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const [notes, setNotes] = useState([]);
-  const [isLoadingNotes, setIsLoadingNotes] = useState(true);
-  const [notesError, setNotesError] = useState('');
+
+  const [workspaceRecord, setWorkspaceRecord] = useState(() => ({
+    ownerId: userId,
+    state: loadWorkspaceState(userId),
+  }));
+  const workspaceState =
+    workspaceRecord.ownerId === userId
+      ? workspaceRecord.state
+      : loadWorkspaceState(userId);
+
+  function setWorkspaceState(updater) {
+    setWorkspaceRecord((prev) => {
+      const current =
+        prev.ownerId === userId ? prev.state : loadWorkspaceState(userId);
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      return { ownerId: userId, state: next };
+    });
+  }
+  const [activeNav, setActiveNav] = useState('home'); // 'home' | 'notebooks' | 'profile'
+  const [selectedNotebookId, setSelectedNotebookId] = useState(null);
+  const [openingNotebookId, setOpeningNotebookId] = useState(null);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [isCreateFormOpen, setIsCreateFormOpen] = useState(false);
+  const [notebookFilter, setNotebookFilter] = useState('all');
+  const [notebookSort, setNotebookSort] = useState('default');
+  const [openMenu, setOpenMenu] = useState(null); // 'profile' | 'notifications' | 'filter' | null
+
+  // Modal state: 'note' | 'checklist' | 'notebook' | null
+  const [activeModal, setActiveModal] = useState(null);
+  const [targetNotebookId, setTargetNotebookId] = useState('notes');
   const [noteTitle, setNoteTitle] = useState('');
   const [noteContent, setNoteContent] = useState('');
-  const [isCreating, setIsCreating] = useState(false);
-  const [createError, setCreateError] = useState('');
+  const [checklistItems, setChecklistItems] = useState([
+    { id: 1, text: '', done: false },
+    { id: 2, text: '', done: false },
+  ]);
+  const [newNotebookName, setNewNotebookName] = useState('');
+  const [newNotebookTheme, setNewNotebookTheme] = useState('sage');
+  const [isSubmittingModal, setIsSubmittingModal] = useState(false);
+  const [modalError, setModalError] = useState('');
+
   const notesRequestVersion = useRef(0);
+  const notebooksSectionRef = useRef(null);
+  const openTimerRef = useRef(null);
+
+  useEffect(() => {
+    if (userId) {
+      markDashboardVisited(userId);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    return () => {
+      if (openTimerRef.current) {
+        window.clearTimeout(openTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    saveWorkspaceState(userId, workspaceState);
+  }, [userId, workspaceState]);
 
   useEffect(() => {
     let isCurrent = true;
     const requestVersion = ++notesRequestVersion.current;
 
+    if (!userId) {
+      return () => {
+        isCurrent = false;
+      };
+    }
+
     getNotes()
       .then((data) => {
         if (isCurrent && requestVersion === notesRequestVersion.current) {
           setNotes(Array.isArray(data?.notes) ? data.notes : []);
+          setNotesRequestState({ ownerId: userId, isLoading: true, error: '' });
         }
       })
       .catch((error) => {
         if (isCurrent && requestVersion === notesRequestVersion.current) {
-          setNotesError(
-            getApiErrorMessage(error, 'Unable to load your notes right now.')
-          );
+          setNotesRequestState({
+            ownerId: userId,
+            isLoading: true,
+            error: getApiErrorMessage(error, 'Unable to load your notes right now.'),
+          });
         }
       })
       .finally(() => {
         if (isCurrent && requestVersion === notesRequestVersion.current) {
-          setIsLoadingNotes(false);
+          setNotesRequestState((current) =>
+            current.ownerId === userId
+              ? { ...current, isLoading: false }
+              : current
+          );
         }
       });
 
     return () => {
       isCurrent = false;
     };
-  }, []);
+  }, [userId, setNotes]);
 
-  async function handleCreateNote(event) {
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        setOpenMenu(null);
+        setIsDrawerOpen(false);
+        if (!isSubmittingModal) {
+          setActiveModal(null);
+        }
+      }
+    }
+
+    function handlePointerDown(event) {
+      if (!event.target.closest('[data-popover-container="true"]')) {
+        setOpenMenu(null);
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
+    };
+  }, [isSubmittingModal]);
+
+  const allNotebooks = useMemo(
+    () => getAllNotebooks(workspaceState.customNotebooks),
+    [workspaceState.customNotebooks]
+  );
+
+  const validNotebookIds = useMemo(
+    () => new Set(allNotebooks.map((nb) => nb.id)),
+    [allNotebooks]
+  );
+
+  const notesByNotebook = useMemo(() => {
+    const grouped = new Map(allNotebooks.map((nb) => [nb.id, []]));
+    for (const note of notes) {
+      const nbId = resolveNoteNotebookId(
+        note.id,
+        workspaceState.noteNotebookMap,
+        validNotebookIds
+      );
+      if (!grouped.has(nbId)) {
+        grouped.set(nbId, []);
+      }
+      grouped.get(nbId).push(note);
+    }
+    return grouped;
+  }, [allNotebooks, notes, workspaceState.noteNotebookMap, validNotebookIds]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const visibleNotebooks = useMemo(() => {
+    const decorated = allNotebooks.map((nb) => ({
+      ...nb,
+      count: (notesByNotebook.get(nb.id) || []).length,
+    }));
+
+    const filtered = decorated.filter((nb) => {
+      if (
+        normalizedQuery &&
+        !nb.name.toLowerCase().includes(normalizedQuery)
+      ) {
+        return false;
+      }
+      if (notebookFilter === 'with-entries' && nb.count === 0) return false;
+      if (notebookFilter === 'empty' && nb.count > 0) return false;
+      return true;
+    });
+
+    if (notebookSort === 'name') {
+      return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    if (notebookSort === 'count') {
+      return [...filtered].sort((a, b) => b.count - a.count);
+    }
+    return filtered;
+  }, [
+    allNotebooks,
+    notesByNotebook,
+    normalizedQuery,
+    notebookFilter,
+    notebookSort,
+  ]);
+
+  const matchingNotes = useMemo(() => {
+    if (!normalizedQuery || isLoadingNotes || notesError) {
+      return [];
+    }
+
+    const notebookNameById = new Map(allNotebooks.map((nb) => [nb.id, nb.name]));
+    return notes
+      .filter((note) => {
+        const title = typeof note.title === 'string' ? note.title : '';
+        const content = getReadableText(note.content);
+        return `${title} ${content}`.toLowerCase().includes(normalizedQuery);
+      })
+      .map((note) => {
+        const notebookId = resolveNoteNotebookId(
+          note.id,
+          workspaceState.noteNotebookMap,
+          validNotebookIds
+        );
+        return {
+          ...note,
+          notebookId,
+          notebookName: notebookNameById.get(notebookId) || 'Notes',
+        };
+      });
+  }, [
+    normalizedQuery,
+    isLoadingNotes,
+    notesError,
+    notes,
+    allNotebooks,
+    workspaceState.noteNotebookMap,
+    validNotebookIds,
+  ]);
+
+  const selectedNotebook = useMemo(
+    () => allNotebooks.find((nb) => nb.id === selectedNotebookId) || null,
+    [allNotebooks, selectedNotebookId]
+  );
+
+  function openNoteComposer(preferredNotebookId) {
+    setTargetNotebookId(preferredNotebookId || selectedNotebookId || 'notes');
+    setNoteTitle('');
+    setNoteContent('');
+    setModalError('');
+    setActiveModal('note');
+  }
+
+  function openChecklistComposer(preferredNotebookId) {
+    setTargetNotebookId(preferredNotebookId || selectedNotebookId || 'planner');
+    setNoteTitle('');
+    setChecklistItems([
+      { id: Date.now(), text: '', done: false },
+      { id: Date.now() + 1, text: '', done: false },
+    ]);
+    setModalError('');
+    setActiveModal('checklist');
+  }
+
+  function openNewNotebookModal() {
+    setNewNotebookName('');
+    setNewNotebookTheme('sage');
+    setModalError('');
+    setActiveModal('notebook');
+  }
+
+  function closeModal() {
+    if (isSubmittingModal) return;
+    setActiveModal(null);
+    setModalError('');
+  }
+
+  async function handleSaveNoteModal(event) {
     event.preventDefault();
-    if (isCreating) return;
+    if (isSubmittingModal) return;
 
     const title = noteTitle.trim();
     if (!title) {
-      setCreateError('Please enter a title.');
+      setModalError('Please enter a title.');
       return;
     }
     if (title.length > 200) {
-      setCreateError('Title must be 200 characters or fewer.');
+      setModalError('Title must be 200 characters or fewer.');
       return;
     }
 
-    setIsCreating(true);
-    setCreateError('');
-    const noteData = { title };
-    if (noteContent) noteData.content = noteContent;
+    setIsSubmittingModal(true);
+    setModalError('');
+
+    const payload = { title };
+    if (noteContent) {
+      payload.content = noteContent;
+    }
 
     try {
-      const data = await createNote(noteData);
+      const data = await createNote(payload);
       notesRequestVersion.current += 1;
-      setNotes((currentNotes) => [data.note, ...currentNotes]);
+      setNotes((current) => [data.note, ...current]);
       setNotesError('');
       setIsLoadingNotes(false);
+      setWorkspaceState((prev) => ({
+        ...prev,
+        noteNotebookMap: {
+          ...prev.noteNotebookMap,
+          [String(data.note.id)]: targetNotebookId || 'notes',
+        },
+      }));
+      setActiveModal(null);
       setNoteTitle('');
       setNoteContent('');
-      setIsCreateFormOpen(false);
     } catch (error) {
-      setCreateError(
+      setModalError(
         getApiErrorMessage(error, 'Unable to create your note right now.')
       );
     } finally {
-      setIsCreating(false);
+      setIsSubmittingModal(false);
     }
   }
 
-  function handleCancelCreateNote() {
-    setIsCreateFormOpen(false);
-    setNoteTitle('');
-    setNoteContent('');
-    setCreateError('');
-  }
+  async function handleSaveChecklistModal(event) {
+    event.preventDefault();
+    if (isSubmittingModal) return;
 
-  async function handleLogout() {
-    if (isLoggingOut) {
+    const title = noteTitle.trim();
+    if (!title) {
+      setModalError('Please enter a checklist title.');
+      return;
+    }
+    if (title.length > 200) {
+      setModalError('Title must be 200 characters or fewer.');
       return;
     }
 
+    const htmlContent = buildChecklistHtml(checklistItems);
+    if (!htmlContent) {
+      setModalError('Add at least one checklist item.');
+      return;
+    }
+
+    setIsSubmittingModal(true);
+    setModalError('');
+
+    try {
+      const data = await createNote({ title, content: htmlContent });
+      notesRequestVersion.current += 1;
+      setNotes((current) => [data.note, ...current]);
+      setNotesError('');
+      setIsLoadingNotes(false);
+      setWorkspaceState((prev) => ({
+        ...prev,
+        noteNotebookMap: {
+          ...prev.noteNotebookMap,
+          [String(data.note.id)]: targetNotebookId || 'planner',
+        },
+      }));
+      setActiveModal(null);
+      setNoteTitle('');
+    } catch (error) {
+      setModalError(
+        getApiErrorMessage(error, 'Unable to save your checklist right now.')
+      );
+    } finally {
+      setIsSubmittingModal(false);
+    }
+  }
+
+  function handleSaveNewNotebookModal(event) {
+    event.preventDefault();
+    const cleanedName = newNotebookName.trim();
+    if (!cleanedName) {
+      setModalError('Please enter a notebook name.');
+      return;
+    }
+    if (cleanedName.length > 32) {
+      setModalError('Notebook name must be 32 characters or fewer.');
+      return;
+    }
+
+    const slugBase = cleanedName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const id = `${slugBase || 'notebook'}-${Date.now().toString(36)}`;
+
+    setWorkspaceState((prev) => ({
+      ...prev,
+      customNotebooks: [
+        ...prev.customNotebooks,
+        {
+          id,
+          name: cleanedName,
+          theme: newNotebookTheme,
+          description: 'Custom notebook shelf for your notes and lists.',
+        },
+      ],
+    }));
+    setActiveModal(null);
+    setSelectedNotebookId(id);
+    setActiveNav('notebooks');
+  }
+
+  async function handleUpdateNote(noteId, updates) {
+    try {
+      const data = await updateNote(noteId, updates);
+      setNotes((current) =>
+        current.map((item) => (item.id === noteId ? data.note : item))
+      );
+    } catch (error) {
+      throw new Error(
+        getApiErrorMessage(error, 'Unable to save note changes right now.'),
+        { cause: error }
+      );
+    }
+  }
+
+  async function handleDeleteNote(noteId) {
+    try {
+      await deleteNote(noteId);
+      setNotes((current) => current.filter((item) => item.id !== noteId));
+    } catch (error) {
+      throw new Error(
+        getApiErrorMessage(error, 'Unable to delete note right now.'),
+        { cause: error }
+      );
+    }
+  }
+
+  async function handleLogout() {
+    if (isLoggingOut) return;
     setIsLoggingOut(true);
     setLogoutError('');
+    setOpenMenu(null);
+    setIsDrawerOpen(false);
 
     try {
       await logout();
@@ -128,182 +525,236 @@ export function DashboardPage({ onNavigate }) {
     }
   }
 
-  function handleNavClick(event, path) {
-    if (
-      event.defaultPrevented ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
+  function handleOpenNotebook(notebookId) {
+    if (openingNotebookId) {
       return;
     }
-    event.preventDefault();
-    onNavigate(path);
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isMobileViewport =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 680px)').matches;
+
+    const animationDurationMs = prefersReducedMotion
+      ? 60
+      : isMobileViewport
+        ? 360
+        : 540;
+
+    setOpeningNotebookId(notebookId);
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      setOpeningNotebookId(null);
+      setSelectedNotebookId(notebookId);
+      setActiveNav('notebooks');
+    }, animationDurationMs);
   }
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredNotes =
-    isLoadingNotes || notesError
-      ? []
-      : notes.filter((note) => {
-          const title = typeof note.title === 'string' ? note.title : '';
-          const content = getReadableText(note.content);
-          return `${title} ${content}`.toLowerCase().includes(normalizedQuery);
+  function selectSidebarDestination(destination) {
+    if (openTimerRef.current) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+      setOpeningNotebookId(null);
+    }
+    setActiveNav(destination);
+    setIsDrawerOpen(false);
+    setOpenMenu(null);
+    if (destination === 'home' || destination === 'notebooks') {
+      setSelectedNotebookId(null);
+      if (destination === 'notebooks') {
+        requestAnimationFrame(() => {
+          notebooksSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
         });
+      }
+    }
+  }
+
+  const memberSince = user?.createdAt
+    ? new Date(user.createdAt).toLocaleDateString(undefined, {
+        month: 'long',
+        year: 'numeric',
+      })
+    : 'Active member';
 
   return (
-    <div className="home-shell">
-      <header className="topbar">
-        <div className="brand-mark">
-          <span className="brand-dot" aria-hidden="true" />
-          <span className="brand-name">Folio Notes</span>
-        </div>
+    <div className="dashboard-scrapbook">
+      <DashboardSidebar
+        isDrawerOpen={isDrawerOpen}
+        setIsDrawerOpen={setIsDrawerOpen}
+        onNavigate={onNavigate}
+        activeNav={activeNav}
+        selectedNotebook={selectedNotebook}
+        selectSidebarDestination={selectSidebarDestination}
+      />
 
-        <nav className="topbar-actions" aria-label="Account navigation">
-          <a
-            href="/"
-            className="btn btn-ghost"
-            onClick={(event) => handleNavClick(event, '/')}
-          >
-            Home
-          </a>
-          <div className="user-pill">
-            <span className="user-pill-name">{user.fullName}</span>
-            <span className="user-pill-email">{user.email}</span>
-          </div>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleLogout}
-            disabled={isLoggingOut}
-          >
-            {isLoggingOut ? 'Signing out...' : 'Sign out'}
-          </button>
-        </nav>
-      </header>
-
-      <main className="home-main">
-        {logoutError && (
-          <div className="alert alert-error" role="alert">
-            {logoutError}
-          </div>
-        )}
-
-        <section className="workspace-card">
-          <p className="auth-eyebrow">Dashboard</p>
-          <h1 className="workspace-title">Welcome, {user.fullName}</h1>
-          <p className="workspace-copy">
-            Your session is active for <strong>{user.email}</strong>. Your
-            personal Notes workspace is connected and ready for the next stage.
-          </p>
-        </section>
-
-        <div className="workspace-actions">
-          <h2 className="workspace-title">Your notes</h2>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              setIsCreateFormOpen(true);
-              setCreateError('');
+      <main className="dashboard-main">
+        <div className="dashboard-plate-stage">
+          <DashboardHeader
+            greetingText={greetingText}
+            avatarInitial={avatarInitial}
+            user={user}
+            notes={notes}
+            isLoadingNotes={isLoadingNotes}
+            openMenu={openMenu}
+            setOpenMenu={setOpenMenu}
+            onOpenNewNote={openNoteComposer}
+            onOpenProfile={() => {
+              setActiveNav('profile');
+              setSelectedNotebookId(null);
             }}
-            disabled={isCreating}
-          >
-            Create note
-          </button>
-        </div>
-        {isCreateFormOpen && (
-          <form className="workspace-card" onSubmit={handleCreateNote}>
-            {createError && (
-              <div className="alert alert-error" role="alert">
-                {createError}
-              </div>
-            )}
-            <div className="form-field">
-              <label className="field-label" htmlFor="note-title">
-                Title
-              </label>
-              <input
-                id="note-title"
-                className="field-input"
-                value={noteTitle}
-                onChange={(event) => setNoteTitle(event.target.value)}
-                maxLength={200}
-                required
-                disabled={isCreating}
-              />
-            </div>
-            <div className="form-field">
-              <label className="field-label" htmlFor="note-content">
-                Content (optional)
-              </label>
-              <textarea
-                id="note-content"
-                className="field-input"
-                value={noteContent}
-                onChange={(event) => setNoteContent(event.target.value)}
-                rows={5}
-                disabled={isCreating}
-              />
-            </div>
-            <div className="workspace-actions">
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={isCreating}
-              >
-                {isCreating ? 'Saving…' : 'Save'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleCancelCreateNote}
-                disabled={isCreating}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-        {isLoadingNotes && <p role="status">Loading notes…</p>}
-        {notesError && (
-          <div className="alert alert-error" role="alert">
-            {notesError}
-          </div>
-        )}
-        <div className="form-field">
-          <label className="field-label" htmlFor="notes-search">
-            Search notes
-          </label>
-          <input
-            id="notes-search"
-            className="field-input"
-            type="search"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="Search by title or content"
+            onLogout={handleLogout}
+            isLoggingOut={isLoggingOut}
+            isDrawerOpen={isDrawerOpen}
+            setIsDrawerOpen={setIsDrawerOpen}
           />
-        </div>
-        {!isLoadingNotes &&
-          !notesError &&
-          notes.length === 0 &&
-          !normalizedQuery && <p>You don’t have any notes yet.</p>}
-        {!isLoadingNotes &&
-          !notesError &&
-          normalizedQuery &&
-          filteredNotes.length === 0 && (
-            <p role="status">No notes match your search.</p>
+
+          <div className="dashboard-content-container">
+
+          {logoutError && (
+            <div className="scrapbook-alert" role="alert">
+              {logoutError}
+            </div>
           )}
-        {filteredNotes.map((note) => (
-          <article className="workspace-card" key={note.id}>
-            <h3 className="workspace-title">{note.title}</h3>
-            <p className="workspace-copy">
-              {getContentPreview(note.content)}
-            </p>
-          </article>
-        ))}
+
+          {notesError && (
+            <div className="scrapbook-alert" role="alert">
+              {notesError}
+            </div>
+          )}
+
+          {activeNav === 'profile' && !selectedNotebook ? (
+            <section className="profile-section-card" aria-labelledby="profile-heading">
+              <div className="profile-identity-row">
+                <div className="profile-large-avatar" aria-hidden="true">
+                  {avatarInitial}
+                </div>
+                <div>
+                  <h2 id="profile-heading" className="notebook-hero-title">
+                    {user?.fullName}
+                  </h2>
+                  <p className="notebook-hero-desc">{user?.email}</p>
+                </div>
+              </div>
+
+              <div className="profile-stats-grid">
+                <div className="profile-stat-box">
+                  <p className="profile-stat-label">Synced Notes</p>
+                  <p className="profile-stat-value">
+                    {isLoadingNotes ? 'Loading…' : notes.length}
+                  </p>
+                </div>
+                <div className="profile-stat-box">
+                  <p className="profile-stat-label">Notebooks</p>
+                  <p className="profile-stat-value">{allNotebooks.length}</p>
+                </div>
+                <div className="profile-stat-box">
+                  <p className="profile-stat-label">Member Since</p>
+                  <p className="profile-stat-value">{memberSince}</p>
+                </div>
+              </div>
+
+              <div className="notebook-detail-actions">
+                <button
+                  type="button"
+                  className="scrapbook-back-btn"
+                  onClick={() => selectSidebarDestination('home')}
+                >
+                  Back to Home
+                </button>
+                <button
+                  type="button"
+                  className="scrapbook-pill-btn scrapbook-pill-btn-pink"
+                  onClick={handleLogout}
+                  disabled={isLoggingOut}
+                >
+                  {isLoggingOut ? 'Logging out…' : 'Log Out'}
+                </button>
+              </div>
+            </section>
+          ) : selectedNotebook ? (
+            <NotebookDetailView
+              notebook={selectedNotebook}
+              notes={notesByNotebook.get(selectedNotebook.id) || []}
+              isLoadingNotes={isLoadingNotes}
+              onBack={() => {
+                setSelectedNotebookId(null);
+                setActiveNav('home');
+              }}
+              onOpenNewNote={openNoteComposer}
+              onOpenNewChecklist={openChecklistComposer}
+              onUpdateNote={handleUpdateNote}
+              onDeleteNote={handleDeleteNote}
+            />
+          ) : (
+            <>
+              <DashboardSearch
+                searchQuery={searchQuery}
+                setSearchQuery={setSearchQuery}
+                openMenu={openMenu}
+                setOpenMenu={setOpenMenu}
+                notebookFilter={notebookFilter}
+                setNotebookFilter={setNotebookFilter}
+                notebookSort={notebookSort}
+                setNotebookSort={setNotebookSort}
+                onCreateNotebook={openNewNotebookModal}
+                normalizedQuery={normalizedQuery}
+                matchingNotes={matchingNotes}
+                notesError={notesError}
+                isLoadingNotes={isLoadingNotes}
+                onSelectNote={(notebookId) => {
+                  setSelectedNotebookId(notebookId);
+                  setActiveNav('notebooks');
+                }}
+              />
+
+              <NotebookGrid
+                notebooks={visibleNotebooks}
+                openingNotebookId={openingNotebookId}
+                sectionRef={notebooksSectionRef}
+                onOpenNotebook={handleOpenNotebook}
+                onResetFilters={() => {
+                  setSearchQuery('');
+                  setNotebookFilter('all');
+                  setNotebookSort('default');
+                }}
+              />
+              <QuickActions
+                onOpenNote={() => openNoteComposer('notes')}
+                onOpenChecklist={() => openChecklistComposer('planner')}
+              />
+            </>
+          )}
+          </div>
+        </div>
       </main>
+
+      <DashboardModals
+        activeModal={activeModal}
+        closeModal={closeModal}
+        modalError={modalError}
+        isSubmittingModal={isSubmittingModal}
+        allNotebooks={allNotebooks}
+        targetNotebookId={targetNotebookId}
+        setTargetNotebookId={setTargetNotebookId}
+        noteTitle={noteTitle}
+        setNoteTitle={setNoteTitle}
+        noteContent={noteContent}
+        setNoteContent={setNoteContent}
+        handleSaveNoteModal={handleSaveNoteModal}
+        checklistItems={checklistItems}
+        setChecklistItems={setChecklistItems}
+        handleSaveChecklistModal={handleSaveChecklistModal}
+        newNotebookName={newNotebookName}
+        setNewNotebookName={setNewNotebookName}
+        COVER_THEMES={COVER_THEMES}
+        newNotebookTheme={newNotebookTheme}
+        setNewNotebookTheme={setNewNotebookTheme}
+        handleSaveNewNotebookModal={handleSaveNewNotebookModal}
+      />
     </div>
   );
 }
