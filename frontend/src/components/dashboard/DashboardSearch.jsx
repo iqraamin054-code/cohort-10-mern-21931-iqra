@@ -45,7 +45,7 @@ export function DashboardSearch({
             className="scrapbook-search-input"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="Search your notebooks..."
+            placeholder="Search your notes..."
             aria-label="Search your notebooks and notes"
           />
           {searchQuery && (
@@ -138,7 +138,7 @@ export function DashboardSearch({
             </p>
           ) : matchingNotes.length === 0 ? (
             <p className="notebook-empty-copy" role="status">
-              No notes match your search.
+              No notes found.
             </p>
           ) : (
             <div className="search-results-list">

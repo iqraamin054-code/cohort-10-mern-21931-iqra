@@ -150,6 +150,27 @@ export function resolveNoteNotebookId(noteId, noteNotebookMap, validIds) {
   return 'notes';
 }
 
+export function getMatchingNotes(notes, query, notebooks, noteNotebookMap, validNotebookIds) {
+  const normalizedQuery = typeof query === 'string' ? query.trim().toLowerCase() : '';
+  if (!normalizedQuery) return [];
+
+  const notebookNameById = new Map(notebooks.map((notebook) => [notebook.id, notebook.name]));
+  return notes
+    .filter((note) => {
+      const title = typeof note.title === 'string' ? note.title : '';
+      const content = getReadableText(note.content);
+      return `${title} ${content}`.toLowerCase().includes(normalizedQuery);
+    })
+    .map((note) => {
+      const notebookId = resolveNoteNotebookId(note.id, noteNotebookMap, validNotebookIds);
+      return {
+        ...note,
+        notebookId,
+        notebookName: notebookNameById.get(notebookId) || 'Notes',
+      };
+    });
+}
+
 export function mergeNotebooks(starterNotebooks, customNotebooks, coverThemes) {
   const fallbackTheme = coverThemes.sage || {
     cover: '',

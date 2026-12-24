@@ -13,7 +13,7 @@ import {
   getAllNotebooks,
   getDashboardGreeting,
   getFirstName,
-  getReadableText,
+  getMatchingNotes,
   hasVisitedDashboard,
   loadWorkspaceState,
   markDashboardVisited,
@@ -251,12 +251,6 @@ export function DashboardPage({ onNavigate }) {
     }));
 
     const filtered = decorated.filter((nb) => {
-      if (
-        normalizedQuery &&
-        !nb.name.toLowerCase().includes(normalizedQuery)
-      ) {
-        return false;
-      }
       if (notebookFilter === 'with-entries' && nb.count === 0) return false;
       if (notebookFilter === 'empty' && nb.count > 0) return false;
       return true;
@@ -272,7 +266,6 @@ export function DashboardPage({ onNavigate }) {
   }, [
     allNotebooks,
     notesByNotebook,
-    normalizedQuery,
     notebookFilter,
     notebookSort,
   ]);
@@ -282,25 +275,13 @@ export function DashboardPage({ onNavigate }) {
       return [];
     }
 
-    const notebookNameById = new Map(allNotebooks.map((nb) => [nb.id, nb.name]));
-    return notes
-      .filter((note) => {
-        const title = typeof note.title === 'string' ? note.title : '';
-        const content = getReadableText(note.content);
-        return `${title} ${content}`.toLowerCase().includes(normalizedQuery);
-      })
-      .map((note) => {
-        const notebookId = resolveNoteNotebookId(
-          note.id,
-          workspaceState.noteNotebookMap,
-          validNotebookIds
-        );
-        return {
-          ...note,
-          notebookId,
-          notebookName: notebookNameById.get(notebookId) || 'Notes',
-        };
-      });
+    return getMatchingNotes(
+      notes,
+      normalizedQuery,
+      allNotebooks,
+      workspaceState.noteNotebookMap,
+      validNotebookIds
+    );
   }, [
     normalizedQuery,
     isLoadingNotes,
@@ -711,17 +692,19 @@ export function DashboardPage({ onNavigate }) {
                 }}
               />
 
-              <NotebookGrid
-                notebooks={visibleNotebooks}
-                openingNotebookId={openingNotebookId}
-                sectionRef={notebooksSectionRef}
-                onOpenNotebook={handleOpenNotebook}
-                onResetFilters={() => {
-                  setSearchQuery('');
-                  setNotebookFilter('all');
-                  setNotebookSort('default');
-                }}
-              />
+              {!normalizedQuery && (
+                <NotebookGrid
+                  notebooks={visibleNotebooks}
+                  openingNotebookId={openingNotebookId}
+                  sectionRef={notebooksSectionRef}
+                  onOpenNotebook={handleOpenNotebook}
+                  onResetFilters={() => {
+                    setSearchQuery('');
+                    setNotebookFilter('all');
+                    setNotebookSort('default');
+                  }}
+                />
+              )}
               <QuickActions
                 onOpenNote={() => openNoteComposer('notes')}
                 onOpenChecklist={() => openChecklistComposer('planner')}

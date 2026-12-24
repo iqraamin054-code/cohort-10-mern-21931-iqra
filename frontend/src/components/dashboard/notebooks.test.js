@@ -7,6 +7,7 @@ import {
   getContentPreview,
   getDashboardGreeting,
   getFirstName,
+  getMatchingNotes,
   hasVisitedDashboard,
   loadWorkspaceState,
   markDashboardVisited,
@@ -31,6 +32,37 @@ test('starter notebooks include Notes, Planner, Personal, and Magical', () => {
   assert.ok(NOTEBOOK_THEME_PALETTES.butter.accent);
   assert.ok(NOTEBOOK_THEME_PALETTES.peach.accent);
   assert.ok(NOTEBOOK_THEME_PALETTES.lavender.accent);
+});
+
+test('global note search matches titles and content case-insensitively across notebooks', () => {
+  const notebooks = [
+    { id: 'notes', name: 'Notes' },
+    { id: 'planner', name: 'Planner' },
+    { id: 'reading-log', name: 'Reading Log' },
+  ];
+  const notes = [
+    { id: '1', title: 'Garden ideas', content: '<p>planting calendar</p>' },
+    { id: '2', title: 'Weekly plan notes', content: '<p>Remember the BLUE flowers</p>' },
+    { id: '3', title: 'Book notes', content: '<p>chapter summary</p>' },
+  ];
+  const mapping = { 1: 'notes', 2: 'planner', 3: 'reading-log' };
+  const validIds = new Set(notebooks.map((notebook) => notebook.id));
+
+  const titleMatches = getMatchingNotes(notes, 'GARDEN', notebooks, mapping, validIds);
+  assert.equal(titleMatches.length, 1);
+  assert.equal(titleMatches[0].title, 'Garden ideas');
+  assert.equal(titleMatches[0].notebookName, 'Notes');
+
+  const contentMatches = getMatchingNotes(notes, 'blue flowers', notebooks, mapping, validIds);
+  assert.equal(contentMatches.length, 1);
+  assert.equal(contentMatches[0].notebookName, 'Planner');
+
+  const crossNotebookMatches = getMatchingNotes(notes, 'notes', notebooks, mapping, validIds);
+  assert.deepEqual(
+    crossNotebookMatches.map((note) => note.notebookName),
+    ['Planner', 'Reading Log']
+  );
+  assert.deepEqual(getMatchingNotes(notes, 'absent', notebooks, mapping, validIds), []);
 });
 
 test('getFirstName extracts first name and avoids falling back to email', () => {
