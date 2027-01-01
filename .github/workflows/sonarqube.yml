@@ -82,6 +82,10 @@ jobs:
 
       - name: Run SonarQube Cloud analysis
         uses: SonarSource/sonarqube-scan-action@v9.0.0
+        with:
+          args: >
+            -Dsonar.projectKey=iqraamin054-code_cohort-10-mern-21931-iqra
+            -Dsonar.organization=iqraamin054-code
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_SCANNER_SKIP_JRE_PROVISIONING: true
