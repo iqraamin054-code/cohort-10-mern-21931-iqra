@@ -1,0 +1,91 @@
+name: SonarQube Analysis
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sonarqube:
+    name: Tests, Coverage and SonarQube
+    runs-on: ubuntu-latest
+
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: root
+      DB_NAME: notes_app
+      JWT_SECRET: ci-only-secret-for-testing-not-production
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: notes_app
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install MySQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y default-mysql-client
+
+      - name: Initialize database schema
+        run: mysql -h 127.0.0.1 -uroot -proot notes_app < backend/database/schema.sql
+
+      - name: Apply refresh-token migration
+        run: mysql -h 127.0.0.1 -uroot -proot notes_app < backend/database/migrations/001_create_refresh_tokens.sql
+
+      - name: Install backend dependencies
+        run: npm ci
+        working-directory: backend
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: frontend
+
+      - name: Run backend tests with coverage
+        run: npm run coverage
+        working-directory: backend
+
+      - name: Run frontend tests with coverage
+        run: npm test -- --coverage --coverageReporters=lcov --coverageReporters=text
+        working-directory: frontend
+
+      - name: Run SonarQube Cloud analysis
+        uses: SonarSource/sonarqube-scan-action@v9.0.0
+        with:
+          args: >
+            -Dsonar.projectKey=iqraamin054-code_cohort-10-mern-21931-iqra
+            -Dsonar.organization=iqraamin054-code
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_SCANNER_SKIP_JRE_PROVISIONING: true
