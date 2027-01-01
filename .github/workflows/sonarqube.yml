@@ -3,7 +3,7 @@ name: SonarQube Analysis
 on:
   push:
     branches:
-      - chore/sonarqube
+      - main
   workflow_dispatch:
 
 permissions:
