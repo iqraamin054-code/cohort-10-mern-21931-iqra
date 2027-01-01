@@ -1,4 +1,4 @@
-﻿name: SonarQube Analysis
+name: SonarQube Analysis
 
 on:
   push:
@@ -14,6 +14,28 @@ jobs:
     name: Tests, Coverage and SonarQube
     runs-on: ubuntu-latest
 
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: root
+      DB_NAME: notes_app
+      JWT_SECRET: ci-only-secret-for-testing-not-production
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: notes_app
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,6 +46,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Install MySQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y default-mysql-client
+
+      - name: Initialize database schema
+        run: mysql -h 127.0.0.1 -uroot -proot notes_app < backend/database/schema.sql
+
+      - name: Apply refresh-token migration
+        run: mysql -h 127.0.0.1 -uroot -proot notes_app < backend/database/migrations/001_create_refresh_tokens.sql
 
       - name: Install backend dependencies
         run: npm ci
