@@ -26,6 +26,16 @@ Folio Notes is a personal notes management application developed as part of the 
 ![Git](https://img.shields.io/badge/Git-F05032?style=for-the-badge&logo=git&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)
 
+<h2 align="center">Application Preview</h2>
+
+<p align="center">
+  <img
+    src="screenshots/demo.gif"
+    alt="Animated preview of the Folio Notes application"
+    width="900"
+  />
+</p>
+
 </div>
 
 ## Features
